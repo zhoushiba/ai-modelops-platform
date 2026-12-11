@@ -22,6 +22,7 @@ from app.routers import (
     datasets,
     deployments,
     evals,
+    gateway,
     inference,
     prompts,
     registry,
@@ -103,7 +104,7 @@ app.add_middleware(TraceIdMiddleware)
 register_exception_handlers(app)
 
 # 后台管理接口统一挂 /api 前缀
-for module in (auth, datasets, training, registry, deployments, apikeys, evals, prompts, dashboard):
+for module in (auth, datasets, training, registry, deployments, apikeys, evals, prompts, dashboard, gateway):
     app.include_router(module.router, prefix=settings.api_prefix)
     extra = getattr(module, "version_router", None)
     if extra is not None:
@@ -156,4 +157,5 @@ def index() -> dict:
         "docs": "/docs",
         "health": "/health",
         "openai_compatible": ["/v1/chat/completions", "/v1/embeddings", "/v1/models"],
+        "aigc_gateway": f"{settings.api_prefix}/v1/gateway/generate",
     }

@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AI ModelOps Platform"
-    app_version: str = "1.0.0"
+    app_version: str = "1.1.0"
     env: str = "dev"
     api_prefix: str = "/api"
     log_level: str = "INFO"
@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = 60
     rate_limit_burst: int = 10
     token_quota: int = 200_000
+
+    # --- AIGC 统一网关（V1.1） -------------------------------------------
+    # 生成缓存 TTL（秒），默认 24 小时；<=0 时按 1 秒处理（仍可缓存，便于测试/调试）
+    generation_cache_ttl_seconds: int = 86_400
+    # 价格表 JSON（留空使用内置默认值）：
+    # {"llm": {"unit": "1k_token", "price": 0.002},
+    #  "image": {"unit": "image", "price": 0.08},
+    #  "video": {"unit": "second", "price": 0.6}}
+    generation_prices_json: str = ""
 
     # --- 可选：真实上游大模型（OpenAI 兼容） -------------------------------
     # 留空则 Prompt 实验使用本地抽取式引擎

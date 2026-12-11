@@ -54,10 +54,53 @@
 
 ### 工程与交付
 
-- [x] 35 个 pytest 用例（认证、数据集、训练、注册、部署、限流、评测、Prompt 全覆盖）
+- [x] 40 个 pytest 用例（认证、数据集、训练、注册、部署、限流、评测、Prompt、统一 AIGC 网关全覆盖）
 - [x] 单命令启动的 Swagger/OpenAPI 文档（`/docs`）
 - [x] 前端 9 个页面 + 统一 axios 封装（JWT 注入、信封拆包、统一错误提示、401 跳登录）+ Pinia 会话
 - [x] `docker-compose.yml`：MySQL 8 + 后端 + 前端（Nginx 反向代理），本地默认走 SQLite 零依赖
+
+## V1.1 更新
+
+V1.1 在不破坏既有接口的前提下，把 LLM / 图片 / 视频生成收敛到一个网关入口，并加入**生成缓存 + 成本估算**：命中缓存后成本归零。
+
+### 统一网关
+
+- 新接口：`POST /api/v1/gateway/generate`，`kind` 支持 `llm | image | video`
+- 请求体：`{kind, model, prompt, negative_prompt?, seed?, params?, project_id?}`
+- 鉴权 / 限流 / 配额与 OpenAI 兼容推理接口一致（`Authorization: Bearer sk-mops-...`，令牌桶 + token 配额）
+- 响应信封内 `data` 返回：`kind / model / cached / result / cost_estimate / latency_ms / provider`，另附 `cache_key` 与 `hit_count` 便于排查
+
+### 生成缓存与成本
+
+- 新表 `generation_cache`：`cache_key = sha256(kind|model|prompt|negative_prompt|seed|canonical_json(params))`，唯一索引
+- 命中缓存：`cached=true`、`cost_estimate=0`、`hit_count+1`，结果与首次完全一致；未命中：调用 provider 后写缓存
+- 缓存 TTL 默认 24 小时，可用 `GENERATION_CACHE_TTL_SECONDS` 调整
+- 成本估算：`llm` 按 token、`image` 0.08 元/张、`video` 0.6 元/秒，价格可用 `GENERATION_PRICES_JSON` 覆盖
+- 每次请求写一条 `usage_record` 与 `inference_log`（trace_id、成本、是否命中缓存、project_id 可追溯）
+
+### 如何验证
+
+```bash
+cd backend
+python -m pytest -q        # 40 passed
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+首次调用与重复调用（第二次 `cached=true`、`cost_estimate=0`）：
+
+```bash
+# 1) 首次：cached=false，cost_estimate=0.16（2 张 × 0.08 元/张）
+curl -s -X POST http://127.0.0.1:8000/api/v1/gateway/generate \
+  -H "Authorization: Bearer sk-mops-..." \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"image","model":"sd-mock","prompt":"一只在月光下看书的猫","seed":7,"params":{"count":2},"project_id":"demo"}'
+
+# 2) 相同参数再次调用：cached=true，cost_estimate=0
+curl -s -X POST http://127.0.0.1:8000/api/v1/gateway/generate \
+  -H "Authorization: Bearer sk-mops-..." \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"image","model":"sd-mock","prompt":"一只在月光下看书的猫","seed":7,"params":{"count":2},"project_id":"demo"}'
+```
 
 ## 技术栈
 
@@ -96,13 +139,13 @@ flowchart TB
     subgraph API["FastAPI 应用"]
         MW["中间件：TraceId / AccessLog / CORS"]
         AUTH["/api/auth 登录鉴权<br/>JWT"]
-        BIZ["管理路由 ×9<br/>datasets · training · registry<br/>deployments · apikeys · evals<br/>prompts · dashboard"]
+        BIZ["管理路由 ×10<br/>datasets · training · registry<br/>deployments · apikeys · evals<br/>prompts · dashboard · gateway"]
         OAI["/v1 OpenAI 兼容路由<br/>chat/completions · embeddings · models"]
         DEPS["依赖：API Key 校验 + 令牌桶限流 + 配额"]
     end
 
     subgraph Core["业务核心"]
-        SVC["services ×11<br/>dataset · training_runner · registry<br/>deployment · inference · eval · prompt<br/>runtime · quota"]
+        SVC["services ×12<br/>dataset · training_runner · registry<br/>deployment · inference · eval · prompt<br/>runtime · quota · gateway"]
         TRN["trainers<br/>TF-IDF+LR / RAG 切片向量化"]
         CRUD["crud ×8（SQLAlchemy 2.0）"]
     end
@@ -139,7 +182,7 @@ ai-modelops-platform/
 │   │   ├── main.py              # 应用装配：中间件、路由注册、lifespan、seed
 │   │   ├── config.py            # pydantic-settings 环境变量
 │   │   ├── database.py          # 引擎/会话/建表
-│   │   ├── models.py            # 19 张表的 ORM 模型
+│   │   ├── models.py            # 20 张表的 ORM 模型
 │   │   ├── schemas.py           # 请求/响应模型
 │   │   ├── deps.py              # JWT 与 API Key 鉴权依赖
 │   │   ├── errors.py            # 统一错误码 + OpenAI 风格错误体
@@ -147,14 +190,14 @@ ai-modelops-platform/
 │   │   ├── serializers.py       # 领域对象 → API 输出
 │   │   ├── seed.py              # 演示账号/数据集/评测集/Prompt 模板
 │   │   ├── logging_utils.py     # trace id 与访问日志
-│   │   ├── routers/             # 10 个路由模块（9 管理 + 1 推理）
-│   │   ├── services/            # 11 个业务服务
+│   │   ├── routers/             # 11 个路由模块（10 管理 + 1 推理）
+│   │   ├── services/            # 12 个业务服务
 │   │   ├── trainers/            # base + 文本分类 + RAG 训练器
 │   │   ├── static/              # 本地托管的 Swagger UI 资源（离线可用）
 │   │   └── crud/                # 8 个数据访问模块
 │   ├── samples/                 # 演示数据集（工单分类 / 知识库 / 评测集）
 │   ├── scripts/                 # 样例生成、端到端冒烟脚本
-│   ├── tests/                   # pytest：conftest + 35 个接口用例
+│   ├── tests/                   # pytest：conftest + 40 个接口用例
 │   ├── storage/                 # 运行时产物（数据集/模型，不入库）
 │   ├── requirements.txt
 │   └── Dockerfile

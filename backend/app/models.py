@@ -1,4 +1,4 @@
-"""ORM 模型定义（18 张表）。
+"""ORM 模型定义（20 张表）。
 
 表名与字段说明见 ``docs/database.md``。约定：
 * 所有时间字段保存 **UTC naive datetime**，前端按需转换成本地时间；
@@ -417,3 +417,24 @@ class RagChunk(Base):
     dim: Mapped[int] = mapped_column(Integer, default=0)
     vector: Mapped[bytes] = mapped_column(LargeBinary, default=b"")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GenerationCache(Base):
+    """AIGC 统一网关生成缓存（V1.1）。
+
+    以 ``cache_key = sha256(kind|model|prompt|negative_prompt|seed|canonical_params)``
+    精确匹配：相同输入复用同一结果，命中时不再调用 provider，成本记为 0。
+    """
+
+    __tablename__ = "generation_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    model: Mapped[str] = mapped_column(String(128), index=True)
+    prompt_hash: Mapped[str] = mapped_column(String(64), default="")
+    result_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    cost_estimate: Mapped[float] = mapped_column(Float, default=0.0)
+    hit_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)

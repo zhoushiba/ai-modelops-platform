@@ -573,3 +573,46 @@ class EmbeddingRequest(BaseModel):
     input: str | list[str]
     encoding_format: Literal["float", "base64"] = "float"
     dimensions: int | None = Field(default=None, ge=8, le=4096)
+
+
+# --------------------------------------------------------------------------
+# AIGC 统一网关（V1.1）
+# --------------------------------------------------------------------------
+GenerationKind = Literal["llm", "image", "video"]
+
+
+class GatewayGenerateRequest(BaseModel):
+    """统一 AIGC 网关请求（llm / image / video 三类任务共用）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: GenerationKind
+    model: str = Field(min_length=1, max_length=128)
+    prompt: str = Field(min_length=1, max_length=8000)
+    negative_prompt: str = Field(default="", max_length=4000)
+    seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
+    params: dict[str, Any] = Field(default_factory=dict)
+    project_id: str = Field(default="", max_length=64)
+
+    @field_validator("prompt")
+    @classmethod
+    def _normalize_prompt(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("prompt 不能为空")
+        return value
+
+    @field_validator("negative_prompt", mode="before")
+    @classmethod
+    def _normalize_negative(cls, value):  # noqa: ANN001, ANN206
+        return (value or "").strip()
+
+    @field_validator("params", mode="before")
+    @classmethod
+    def _normalize_params(cls, value):  # noqa: ANN001, ANN206
+        return value or {}
+
+    @field_validator("project_id", mode="before")
+    @classmethod
+    def _normalize_project(cls, value):  # noqa: ANN001, ANN206
+        return (value or "").strip()
